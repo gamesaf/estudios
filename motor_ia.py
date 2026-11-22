@@ -10,7 +10,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 
 class PreguntaTest(BaseModel):
@@ -127,12 +127,40 @@ class CorreccionTest(BaseModel):
 def _client() -> genai.Client:
     api_key = os.getenv("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY")
     if not api_key:
-        raise RuntimeError("Falta GEMINI_API_KEY. Configúrala en Secrets.")
+        raise RuntimeError("Falta GEMINI_API_KEY. Configurala en Secrets")
     return genai.Client(api_key=api_key)
 
 
 def _model_name() -> str:
     return os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+
+
+def _generate_content_with_fallback(
+    client: genai.Client,
+    contents: Any,
+    config: types.GenerateContentConfig,
+) -> Any:
+    model_names = tuple(
+        dict.fromkeys(
+            (
+                _model_name(),
+                "gemini-3.6-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+            )
+        )
+    )
+    for index, model_name in enumerate(model_names):
+        try:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+        except errors.ServerError as error:
+            if error.code != 503 or index == len(model_names) - 1:
+                raise
+    raise RuntimeError("No hay modelos Gemini configurados para reintentar.")
 
 
 def _image_parts(files: list[Any]) -> list[types.Part]:
@@ -238,8 +266,8 @@ Requisitos:
 - Usa nombres de día en español para dia_asignado. No incluyas texto fuera del JSON.
 """
     client = _client()
-    response = client.models.generate_content(
-        model=_model_name(),
+    response = _generate_content_with_fallback(
+        client,
         contents=[prompt, *_image_parts(archivos_imagenes)],
         config=types.GenerateContentConfig(
             system_instruction=(
@@ -282,8 +310,8 @@ def corregir_test(
         for question in preguntas
     ]
     client = _client()
-    response = client.models.generate_content(
-        model=_model_name(),
+    response = _generate_content_with_fallback(
+        client,
         contents=(
             "Corrige este test en español. Evalúa el significado, no solo coincidencias "
             "literales. Asigna una nota global de 0 a 10, un resultado por pregunta y "

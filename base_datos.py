@@ -69,6 +69,11 @@ def inicializar_base_datos() -> None:
             ("planes_estudio",),
         )
         columns = {row["name"] for row in connection.fetchall()}
+        if "propietario_id" in columns:
+            raise ValueError(
+                "El acceso verificado ya está configurado para esta base. "
+                "Reactiva ESTUDIOS_ACTIVAR_PERFILES antes de abrir la aplicación."
+            )
         if "fecha_examen" not in columns:
             connection.execute("ALTER TABLE planes_estudio ADD COLUMN fecha_examen TEXT")
         if "horas_diarias" not in columns:

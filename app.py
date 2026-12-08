@@ -16,6 +16,16 @@ import requests
 import streamlit as st
 from dotenv import load_dotenv
 
+# El acceso verificado solo se activa desde la configuración privada.
+try:
+    _perfiles = st.secrets.get("ESTUDIOS_ACTIVAR_PERFILES", "0")
+except FileNotFoundError:
+    _perfiles = "0"
+if os.getenv("ESTUDIOS_ACTIVAR_PERFILES", str(_perfiles)).lower() in {"1", "true"}:
+    import runpy
+    runpy.run_module("perfiles_verificados.app", run_name="__main__")
+    st.stop()
+
 import base_datos
 import datos_demo
 import motor_ia

@@ -8,7 +8,7 @@ import unicodedata
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
 
-_minimo = 15
+_minimo = 4
 _maximo = 128
 _ph = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1, type=Type.ID)
 _capacidad = BoundedSemaphore(2)
@@ -26,7 +26,7 @@ def normalizar(nombre: str) -> tuple[str, str]:
 
 def hash_nuevo(contraseña: str) -> str:
     if not _minimo <= len(contraseña) <= _maximo:
-        raise ValueError("Usa una contraseña de 15 a 128 caracteres.")
+        raise ValueError("Usa una contraseña de 4 a 128 caracteres.")
     with _capacidad:
         return _ph.hash(contraseña)
 

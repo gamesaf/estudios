@@ -1064,11 +1064,11 @@ def _pantalla_acceso() -> None:
             modo = st.radio("Acceso", ["Ya tengo una cuenta", "Crear cuenta"], horizontal=True)
             nuevo = modo == "Crear cuenta"
             with st.form("acceso_privado", border=False, clear_on_submit=True):
-                nombre = st.text_input("Nombre de usuario", max_chars=48)
-                clave = st.text_input("Contraseña", type="password", max_chars=128)
+                nombre = st.text_input("Nombre de usuario")
+                clave = st.text_input("Contraseña", type="password")
                 if nuevo:
-                    repetir = st.text_input("Repite la contraseña", type="password", max_chars=128)
-                    st.caption("Elige al menos 15 caracteres. No pedimos correo y no hay recuperación por email.")
+                    repetir = st.text_input("Repite la contraseña", type="password")
+                    st.caption("Usa al menos 4 caracteres. Recomendamos una frase más larga. No hay recuperación por correo.")
                 enviar = st.form_submit_button("Crear cuenta" if nuevo else "Entrar",
                                                type="primary", width="stretch")
             if not enviar:

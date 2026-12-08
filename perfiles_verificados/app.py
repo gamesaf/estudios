@@ -1084,7 +1084,6 @@ if perfil is None:
         "Solo te pediremos el nombre una vez. Tus exámenes se guardarán en tu cuenta.",
     )
     st.text(f"Correo verificado: {st.user.get('email')}")
-    st.caption("Al crear el perfil, la app puede enviar tu nombre y correo al administrador para gestionar el alta.")
     with st.form("crear_perfil"):
         nombre = st.text_input("Tu nombre", max_chars=100)
         if st.form_submit_button("Guardar mi perfil", type="primary"):

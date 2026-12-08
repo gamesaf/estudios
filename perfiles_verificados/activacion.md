@@ -27,9 +27,5 @@ aparecen para ningún perfil nuevo. No se realiza un borrado automático.
 Una vez migrada esa base, no restaures el acceso antiguo sin evaluar los
 datos: la aplicación anterior no filtraba por propietario.
 
-Los avisos son opcionales. En el entorno privado configura
-`ESTUDIOS_AVISOS_ENABLED=1`, `ESTUDIOS_AVISOS_DESTINO` y el remitente autorizado
-con `ESTUDIOS_GMAIL_REMITENTE` y `ESTUDIOS_GMAIL_CREDENCIALES` para Gmail API.
-La autorización del portátil no se copia al servidor. Verifica una entrega
-de extremo a extremo antes de depender de los avisos. Nunca subas correos
-de configuración, archivos de credenciales, tokens ni bases de datos.
+Estudios no envía correos de registro. Los datos del perfil se guardan
+únicamente para el acceso y la separación de cuentas.

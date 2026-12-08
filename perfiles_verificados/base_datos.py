@@ -9,8 +9,6 @@ import psycopg2
 import streamlit as st
 from psycopg2.extras import RealDictCursor
 
-from perfiles_verificados.avisos_altas import notificar_alta
-
 DAYS_OF_WEEK = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
 
 
@@ -80,10 +78,6 @@ def guardar_perfil(nombre: str) -> None:
                ON CONFLICT (id) DO NOTHING""",
             (usuario, nombre, correo),
         )
-        creado = connection.rowcount == 1
-    # El perfil ya se ha guardado; no se envía en accesos ni altas repetidas.
-    if creado:
-        notificar_alta(nombre, correo)
 
 
 def inicializar_base_datos() -> None:

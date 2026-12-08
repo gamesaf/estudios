@@ -4,6 +4,9 @@ import json
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from typing import Any, Iterator
+from uuid import uuid4
+
+from perfiles_verificados import identidad
 
 import psycopg2
 import streamlit as st
@@ -47,53 +50,116 @@ def _connection() -> Iterator[RealDictCursor]:
 
 
 def _usuario_actual() -> str:
-    """Usa exclusivamente el identificador de Google verificado por Streamlit."""
-    user = st.user
-    subject = user.get("sub")
-    if (not user.is_logged_in or user.get("iss") not in
-            {"https://accounts.google.com", "accounts.google.com"}
-            or user.get("email_verified") is not True
-            or not isinstance(subject, str) or not subject.strip()
-            or not isinstance(user.get("email"), str) or not user.get("email").strip()):
-        raise PermissionError("Inicia sesión con una cuenta de Google verificada.")
-    return "google:" + subject
+    usuario = identidad.sesion_actual(st.session_state)
+    if usuario is None:
+        raise PermissionError("Inicia sesión con tu nombre y contraseña.")
+    return usuario
 
 
 def obtener_perfil() -> dict[str, Any] | None:
     with _connection() as connection:
-        connection.execute("SELECT nombre, correo FROM perfiles_estudio WHERE id = %s",
+        connection.execute("SELECT nombre FROM perfiles_estudio WHERE id = %s",
                            (_usuario_actual(),))
         return connection.fetchone()
 
 
-def guardar_perfil(nombre: str) -> None:
-    nombre = nombre.strip()
-    if not 1 <= len(nombre) <= 100:
-        raise ValueError("Escribe un nombre de entre 1 y 100 caracteres.")
-    usuario = _usuario_actual()
-    correo = st.user.get("email").strip()
+def _intento_permitido(cursor, clave: str, maximo: int) -> bool:
+    # Una sola operación atómica evita saltarse el límite con sesiones paralelas.
+    cursor.execute(
+        """INSERT INTO estudios_intentos_acceso (clave, vence, intentos)
+           VALUES (%s, NOW() + INTERVAL '15 minutes', 1)
+           ON CONFLICT (clave) DO UPDATE SET
+               vence = CASE WHEN estudios_intentos_acceso.vence <= NOW()
+                            THEN EXCLUDED.vence ELSE estudios_intentos_acceso.vence END,
+               intentos = CASE WHEN estudios_intentos_acceso.vence <= NOW() THEN 1
+                               ELSE LEAST(estudios_intentos_acceso.intentos + 1, %s) END
+           RETURNING intentos""",
+        (clave, maximo + 1),
+    )
+    permitido = cursor.fetchone()["intentos"] <= maximo
+    cursor.execute("DELETE FROM estudios_intentos_acceso WHERE vence < NOW() - INTERVAL '1 hour'")
+    return permitido
+
+
+def registrar(nombre: str, contraseña: str) -> str | None:
+    visible, normalizado = identidad.normalizar(nombre)
+    # Cadencia global conservadora para el formulario público de registro.
+    with _connection() as connection:
+        if not _intento_permitido(connection, "alta:global", 100):
+            return None
+    huella = identidad.hash_nuevo(contraseña)
+    usuario = "local:" + uuid4().hex
     with _connection() as connection:
         connection.execute(
-            """INSERT INTO perfiles_estudio (id, nombre, correo) VALUES (%s, %s, %s)
-               ON CONFLICT (id) DO NOTHING""",
-            (usuario, nombre, correo),
+            """INSERT INTO perfiles_estudio (id, nombre, usuario_normalizado, password_hash)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (usuario_normalizado) DO NOTHING RETURNING id""",
+            (usuario, visible, normalizado, huella),
         )
+        fila = connection.fetchone()
+    return fila["id"] if fila else None
+
+
+def autenticar(nombre: str, contraseña: str) -> str | None:
+    _, normalizado = identidad.normalizar(nombre)
+    clave = "login:" + normalizado
+    # Limita hashes tanto de un usuario concreto como de nombres al azar.
+    with _connection() as connection:
+        if not _intento_permitido(connection, "login:global", 300):
+            return None
+    with _connection() as connection:
+        if not _intento_permitido(connection, clave, 8):
+            return None
+        connection.execute(
+            "SELECT id, password_hash FROM perfiles_estudio WHERE usuario_normalizado = %s",
+            (normalizado,),
+        )
+        perfil = connection.fetchone()
+    if not identidad.coincide(contraseña, perfil["password_hash"] if perfil else None):
+        return None
+    with _connection() as connection:
+        connection.execute("DELETE FROM estudios_intentos_acceso WHERE clave = %s", (clave,))
+    return perfil["id"]
 
 
 def inicializar_base_datos() -> None:
-    """Prepara las tablas y migra solo los planes de la cuenta actual."""
-    usuario = _usuario_actual()
+    """Migra el esquema una vez, sin borrar ni asignar exámenes históricos."""
     with _connection() as connection:
-        # Serializa la inicialización de esquema entre varias sesiones.
         connection.execute("SELECT pg_advisory_xact_lock(804629115)")
         connection.execute(
-            "SELECT to_regclass('estudios_perfiles_schema') IS NOT NULL AS migrado"
+            "CREATE TABLE IF NOT EXISTS estudios_perfiles_schema (version INTEGER PRIMARY KEY)"
+        )
+        connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM estudios_perfiles_schema WHERE version = 2) AS migrado"
         )
         if connection.fetchone()["migrado"]:
             return
         connection.execute(
             """CREATE TABLE IF NOT EXISTS perfiles_estudio (
-                id TEXT PRIMARY KEY, nombre TEXT NOT NULL, correo TEXT NOT NULL
+                id TEXT PRIMARY KEY, nombre TEXT NOT NULL
+            )"""
+        )
+        connection.execute(
+            "ALTER TABLE perfiles_estudio ADD COLUMN IF NOT EXISTS usuario_normalizado TEXT"
+        )
+        connection.execute(
+            "ALTER TABLE perfiles_estudio ADD COLUMN IF NOT EXISTS password_hash TEXT"
+        )
+        # Conserva cualquier dato histórico de OAuth sin usarlo en el acceso nuevo.
+        connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE "
+            "table_schema = current_schema() AND table_name = 'perfiles_estudio' "
+            "AND column_name = 'correo') AS tenia_correo"
+        )
+        if connection.fetchone()["tenia_correo"]:
+            connection.execute("ALTER TABLE perfiles_estudio ALTER COLUMN correo DROP NOT NULL")
+        connection.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS uq_perfiles_usuario_normalizado
+               ON perfiles_estudio(usuario_normalizado)"""
+        )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS estudios_intentos_acceso (
+                clave TEXT PRIMARY KEY, vence TIMESTAMPTZ NOT NULL, intentos INTEGER NOT NULL
             )"""
         )
         connection.execute(
@@ -195,61 +261,16 @@ def inicializar_base_datos() -> None:
         )
         # El backend conecta directamente como dueño de las tablas; la API
         # pública de Supabase no debe poder leerlas ni escribirlas.
-        tablas = "perfiles_estudio, planes_estudio, sesiones_estudio, intentos_test"
+        tablas = "perfiles_estudio, planes_estudio, sesiones_estudio, intentos_test, estudios_intentos_acceso"
         for tabla in tablas.split(", "):
             connection.execute(f"ALTER TABLE {tabla} ENABLE ROW LEVEL SECURITY")
         connection.execute(f"REVOKE ALL ON TABLE {tablas} FROM PUBLIC")
         connection.execute("SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")
         for row in connection.fetchall():
             connection.execute(f"REVOKE ALL ON TABLE {tablas} FROM {row['rolname']}")
-        connection.execute(
-            "SELECT id, creado_en, plan_json FROM planes_estudio WHERE propietario_id = %s",
-            (usuario,),
-        )
-        legacy_plans = connection.fetchall()
-        for plan in legacy_plans:
-            plan_data = json.loads(plan["plan_json"])
-            color_tema = plan_data.get("color_tema", "")
-            if color_tema:
-                connection.execute(
-                    """
-                    UPDATE sesiones_estudio SET color_tema = %s
-                    WHERE plan_id = %s AND color_tema = ''
-                    """,
-                    (color_tema, plan["id"]),
-                )
-            connection.execute(
-                "SELECT 1 FROM sesiones_estudio WHERE plan_id = %s LIMIT 1",
-                (plan["id"],),
-            )
-            exists = connection.fetchone()
-            if exists:
-                continue
-
-            created_value = plan["creado_en"]
-            created = (
-                created_value.date()
-                if isinstance(created_value, datetime)
-                else datetime.fromisoformat(created_value).date()
-            )
-            sessions = plan_data.get(
-                "planificacion_sesiones", plan_data.get("planificacion", [])
-            )
-            for position, session in enumerate(sessions):
-                scheduled = created + timedelta(days=position)
-                _insert_session(
-                    connection,
-                    plan_id=plan["id"],
-                    position=position,
-                    session=session,
-                    scheduled_date=scheduled.isoformat(),
-                    color_tema=color_tema,
-                )
-
-        connection.execute("CREATE TABLE estudios_perfiles_schema (version INTEGER PRIMARY KEY)")
-        connection.execute("INSERT INTO estudios_perfiles_schema (version) VALUES (1)")
         connection.execute("ALTER TABLE estudios_perfiles_schema ENABLE ROW LEVEL SECURITY")
         connection.execute("REVOKE ALL ON TABLE estudios_perfiles_schema FROM PUBLIC")
+        connection.execute("INSERT INTO estudios_perfiles_schema (version) VALUES (2)")
 
 
 def _insert_session(

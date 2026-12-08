@@ -1,31 +1,21 @@
-# Perfiles verificados
+# Acceso con nombre de usuario y contraseña
 
-El código queda desactivado sin `ESTUDIOS_ACTIVAR_PERFILES`. No contiene
-la entrada de la demo por nombre ni sus credenciales. Configura primero
-Google OIDC y el respaldo de PostgreSQL en el entorno de pruebas. Para
-activar, utiliza la configuración privada del servidor, no el repositorio:
+La entrada en la raíz (`app.py`) utiliza el acceso privado por defecto.
+Mantén el valor existente de `DB_URL` en la configuración privada de Streamlit.
+El rol de PostgreSQL del servidor debe ser el propietario de las tablas de la app.
 
-```toml
-ESTUDIOS_ACTIVAR_PERFILES = "1"
-DB_URL = "<DSN PostgreSQL privado, propietario de las tablas>"
-[auth]
-redirect_uri = "https://<dominio-de-la-app>/oauth2callback"
-cookie_secret = "<secreto aleatorio exclusivo>"
-[auth.google]
-client_id = "<cliente OAuth web de Google>"
-client_secret = "<secreto del cliente de Google>"
-server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
-```
+No se necesita Google, Gmail, un correo ni claves OAuth para iniciar sesión.
+Las cuentas se identifican con un nombre único, sin distinguir mayúsculas,
+y cada contraseña se verifica con Argon2id y una sal aleatoria. No se guarda
+ni se registra la contraseña original. El formulario limita los intentos.
+No hay recuperación de contraseña por correo.
 
-El cliente OAuth de escritorio usado en la demo no sirve como cliente web.
-Registra la redirección exacta en Google antes de activar. Prueba con dos
-cuentas. La primera conexión autorizada protege las tablas contra el acceso
-de la API pública de Supabase. Revisa antes si otra integración depende de
-ese acceso. Los exámenes anteriores, sin propietario, se conservan pero no
-aparecen para ningún perfil nuevo. No se realiza un borrado automático.
+La migración se ejecuta en una transacción. No borra exámenes antiguos:
+como no tienen dueño, no aparecen en los perfiles nuevos. La base mantiene
+sus controles por fila y restringe el acceso directo desde las APIs públicas.
+No se debe desplegar la versión antigua, que consultaba datos sin propietario,
+sobre la misma base una vez migrada.
 
-Una vez migrada esa base, no restaures el acceso antiguo sin evaluar los
-datos: la aplicación anterior no filtraba por propietario.
-
-Estudios no envía correos de registro. Los datos del perfil se guardan
-únicamente para el acceso y la separación de cuentas.
+Si quedan secciones de Google `[auth]` o `[auth.google]` en los secretos
+de Streamlit, ya no se usan para la entrada y pueden retirarse sin tocar
+`DB_URL` u otros secretos existentes. No publiques los secretos ni la base.

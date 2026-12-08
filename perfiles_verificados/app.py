@@ -16,7 +16,7 @@ import requests
 import streamlit as st
 from dotenv import load_dotenv
 
-from perfiles_verificados import base_datos, datos_demo
+from perfiles_verificados import base_datos, datos_demo, identidad
 import motor_ia
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -1054,49 +1054,58 @@ def _encabezado_privado(titulo: str, detalle: str) -> None:
     )
 
 
-if not st.user.is_logged_in:
-    _encabezado_privado(
-        "🧠 Estudio Inteligente",
-        "Inicia sesión con Google para tener tus exámenes, sesiones y resultados en privado.",
-    )
-    if st.button("Continuar con Google", type="primary"):
-        try:
-            st.login("google")
-        except Exception:
-            st.error("El inicio de sesión no está configurado. Consulta con la persona administradora.")
-    st.stop()
+def _pantalla_acceso() -> None:
+    with st.container(horizontal=True, horizontal_alignment="center"):
+        with st.container(width=480, border=True):
+            _encabezado_privado(
+                "🧠 Estudio Inteligente",
+                "Tus exámenes, sesiones y resultados, en tu espacio privado.",
+            )
+            modo = st.radio("Acceso", ["Ya tengo una cuenta", "Crear cuenta"], horizontal=True)
+            nuevo = modo == "Crear cuenta"
+            with st.form("acceso_privado", border=False, clear_on_submit=True):
+                nombre = st.text_input("Nombre de usuario", max_chars=48)
+                clave = st.text_input("Contraseña", type="password", max_chars=128)
+                if nuevo:
+                    repetir = st.text_input("Repite la contraseña", type="password", max_chars=128)
+                    st.caption("Elige al menos 15 caracteres. No pedimos correo y no hay recuperación por email.")
+                enviar = st.form_submit_button("Crear cuenta" if nuevo else "Entrar",
+                                               type="primary", width="stretch")
+            if not enviar:
+                return
+            if nuevo and clave != repetir:
+                st.error("Las contraseñas no coinciden.")
+                return
+            try:
+                if nuevo:
+                    usuario = base_datos.registrar(nombre, clave)
+                    if usuario is None:
+                        st.error("No se pudo crear esta cuenta. Prueba otro nombre o espera un poco.")
+                        return
+                else:
+                    usuario = base_datos.autenticar(nombre, clave)
+                    if usuario is None:
+                        st.error("No se pudo iniciar sesión. Revisa los datos o espera un poco si ya lo has intentado varias veces.")
+                        return
+            except ValueError as error:
+                st.error(str(error))
+                return
+            except psycopg2.Error:
+                st.error("No se pudo acceder a la base de datos. Inténtalo más tarde.")
+                return
+            identidad.cerrar_sesion(st.session_state)
+            identidad.abrir_sesion(st.session_state, usuario)
+            st.rerun()
+
 
 try:
     base_datos.inicializar_base_datos()
-    perfil = base_datos.obtener_perfil()
-except PermissionError:
-    st.error("No se ha podido verificar tu cuenta de Google.")
-    if st.button("Cambiar de cuenta"):
-        st.logout()
-    st.stop()
-except (psycopg2.Error, ValueError, json.JSONDecodeError):
+except (psycopg2.Error, ValueError):
     st.error("No se pudo preparar la base de datos. Consulta con la persona administradora.")
     st.stop()
 
-if perfil is None:
-    _encabezado_privado(
-        "Crea tu perfil",
-        "Solo te pediremos el nombre una vez. Tus exámenes se guardarán en tu cuenta.",
-    )
-    st.text(f"Correo verificado: {st.user.get('email')}")
-    with st.form("crear_perfil"):
-        nombre = st.text_input("Tu nombre", max_chars=100)
-        if st.form_submit_button("Guardar mi perfil", type="primary"):
-            try:
-                base_datos.guardar_perfil(nombre)
-            except ValueError as error:
-                st.error(str(error))
-            except psycopg2.Error:
-                st.error("No se pudo guardar el perfil. Inténtalo otra vez.")
-            else:
-                st.rerun()
-    if st.button("Cambiar de cuenta"):
-        st.logout()
+if identidad.sesion_actual(st.session_state) is None:
+    _pantalla_acceso()
     st.stop()
 
 
@@ -1277,4 +1286,5 @@ st.divider()
 _, acciones_cuenta = st.columns([4, 1], vertical_alignment="center")
 with acciones_cuenta:
     if st.button("Cerrar sesión", key="cerrar_sesion_inferior"):
-        st.logout()
+        identidad.cerrar_sesion(st.session_state)
+        st.rerun()

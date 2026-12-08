@@ -1,7 +1,8 @@
-streamlit[auth]>=1.42
+streamlit>=1.55,<2
 python-dotenv
 google-genai
 Pillow
 pydantic
 psycopg2-binary
 requests
+argon2-cffi>=23.1,<26
